@@ -30,11 +30,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-          cache-dependency-path: apps/web/package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
       - name: Run ESLint
         run: npm run lint
@@ -142,19 +140,22 @@ jobs:
   contract-checks:
     name: Stellar Contract Checks
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts/stellar-escrow
     
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Soroban CLI
-        run: |
-          cargo install stellar-cli --locked || true
-          stellar --version || true
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
 
       - name: Build Stellar contract
         run: |
-          cd contracts/stellar-escrow
           cargo build --target wasm32-unknown-unknown --release || true
 
   # ===========================================
