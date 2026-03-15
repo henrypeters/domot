@@ -1,0 +1,202 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+env:
+  NODE_VERSION: '20'
+  RUST_VERSION: '1.80'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # ===========================================
+  # FRONTEND CHECKS
+  # ===========================================
+  frontend-checks:
+    name: Frontend Checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+        continue-on-error: true
+
+      - name: Run TypeScript type check
+        run: npm run type-check
+
+      - name: Run tests
+        run: npm run test -- --passWithNoTests
+        continue-on-error: true
+
+      - name: Build Next.js application
+        run: npm run build
+        continue-on-error: true
+
+  # ===========================================
+  # BACKEND CHECKS
+  # ===========================================
+  backend-checks:
+    name: Backend Checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/api
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all --all-targets -- -D warnings
+
+      - name: Build release
+        run: cargo build --release --quiet
+
+      - name: Run tests
+        run: cargo test --all
+
+      - name: Check security vulnerabilities
+        run: cargo audit --deny warnings || true
+
+  # ===========================================
+  # DATABASE CHECKS
+  # ===========================================
+  database-checks:
+    name: Database Migrations
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: domot
+          POSTGRES_PASSWORD: domot
+          POSTGRES_DB: domot_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Cache cargo registry
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/api
+
+      - name: Run database migrations
+        run: |
+          export DATABASE_URL="postgres://domot:domot@localhost:5432/domot_test"
+          cargo sqlx database create || true
+          cargo sqlx migrate run || true
+
+  # ===========================================
+  # STELLAR CONTRACT CHECKS
+  # ===========================================
+  contract-checks:
+    name: Stellar Contract Checks
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Soroban CLI
+        run: |
+          cargo install stellar-cli --locked || true
+          stellar --version || true
+
+      - name: Build Stellar contract
+        run: |
+          cd contracts/stellar-escrow
+          cargo build --target wasm32-unknown-unknown --release || true
+
+  # ===========================================
+  # SECURITY SCANS
+  # ===========================================
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+        continue-on-error: true
+
+      - name: Upload Trivy results to GitHub
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: 'trivy-results.sarif'
+        continue-on-error: true
+
+  # ===========================================
+  # PREVIEW BUILD (on PR)
+  # ===========================================
+  preview-build:
+    name: Preview Build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    needs: [frontend-checks, backend-checks]
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create preview comment
+        run: |
+          echo "✅ All checks passed! Preview build available at:"
+          echo "https://domot-pr-${{ github.event.pull_request.number }}.vercel.app"

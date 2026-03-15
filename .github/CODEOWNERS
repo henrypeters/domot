@@ -1,0 +1,23 @@
+# Code Owners
+# This file defines who owns what parts of the codebase
+
+# Default owners for everything in the repo
+* @maintainers
+
+# Frontend specific
+apps/web/ @frontend-team @maintainers
+
+# Backend specific
+apps/api/ @backend-team @maintainers
+
+# Smart contracts
+contracts/ @blockchain-team @maintainers
+
+# Shared packages
+packages/ @frontend-team @backend-team
+
+# Documentation
+docs/ @maintainers
+
+# CI/CD
+.github/ @maintainers
